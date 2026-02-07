@@ -1,0 +1,96 @@
+---
+# Validate: require resource requests and limits on all containers
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/title: Require Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      All containers must specify resource requests and limits for memory and CPU.
+      This prevents unbounded resource consumption and ensures proper scheduling.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: validate-resources
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          All containers must have memory and CPU requests and limits defined.
+          Container '{{request.object.spec.containers[].name}}' is missing resource specifications.
+        foreach:
+          - list: "request.object.spec.containers[]"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.resources.requests.memory || '' }}"
+                    operator: Equals
+                    value: ""
+                  - key: "{{ element.resources.requests.cpu || '' }}"
+                    operator: Equals
+                    value: ""
+                  - key: "{{ element.resources.limits.memory || '' }}"
+                    operator: Equals
+                    value: ""
+                  - key: "{{ element.resources.limits.cpu || '' }}"
+                    operator: Equals
+                    value: ""
+---
+# Mutate: add default resource requests/limits if missing
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: default-resource-limits
+  annotations:
+    policies.kyverno.io/title: Default Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/description: >-
+      Adds default resource requests and limits to containers that do not specify them.
+      This serves as a safety net but teams should set explicit values.
+spec:
+  background: false
+  rules:
+    - name: set-default-resources
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      mutate:
+        foreach:
+          - list: "request.object.spec.containers[]"
+            patchStrategicMerge:
+              spec:
+                containers:
+                  - (name): "{{ element.name }}"
+                    resources:
+                      requests:
+                        memory: "{{ element.resources.requests.memory || '128Mi' }}"
+                        cpu: "{{ element.resources.requests.cpu || '100m' }}"
+                      limits:
+                        memory: "{{ element.resources.limits.memory || '256Mi' }}"
+                        cpu: "{{ element.resources.limits.cpu || '500m' }}"

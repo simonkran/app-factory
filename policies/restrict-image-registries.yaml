@@ -1,0 +1,42 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: Restrict Image Registries
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Only allow container images from approved Azure Container Registry instances.
+      This prevents pulling images from untrusted sources like Docker Hub.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: validate-image-registry
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Images must be sourced from an approved Azure Container Registry.
+          Image '{{ element.image }}' is not from an allowed registry.
+          Allowed registries: *.azurecr.io
+        foreach:
+          - list: "request.object.spec.[initContainers, containers][]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.image }}"
+                    operator: NotEquals
+                    value: "*.azurecr.io/*"

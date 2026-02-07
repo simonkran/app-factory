@@ -1,0 +1,88 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: validate-ingress-hostnames
+  annotations:
+    policies.kyverno.io/title: Validate Ingress Hostnames
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Enforces domain naming conventions per environment to prevent
+      hostname conflicts and ensure proper routing. Dev environments
+      must use *.dev.yourorg.io, UAT must use *.uat.yourorg.io, and
+      production must use *.yourorg.io (but not dev/uat subdomains).
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: validate-dev-ingress-hostname
+      match:
+        any:
+          - resources:
+              kinds:
+                - Ingress
+              namespaceSelector:
+                matchLabels:
+                  environment: dev
+      validate:
+        message: >-
+          Ingress hostnames in dev environments must match the pattern *.dev.yourorg.io.
+          Found hostname '{{ request.object.spec.rules[].host }}' which does not match.
+        foreach:
+          - list: "request.object.spec.rules[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.host }}"
+                    operator: NotEquals
+                    value: "*.dev.yourorg.io"
+
+    - name: validate-uat-ingress-hostname
+      match:
+        any:
+          - resources:
+              kinds:
+                - Ingress
+              namespaceSelector:
+                matchLabels:
+                  environment: uat
+      validate:
+        message: >-
+          Ingress hostnames in UAT environments must match the pattern *.uat.yourorg.io.
+          Found hostname '{{ request.object.spec.rules[].host }}' which does not match.
+        foreach:
+          - list: "request.object.spec.rules[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.host }}"
+                    operator: NotEquals
+                    value: "*.uat.yourorg.io"
+
+    - name: validate-prod-ingress-hostname
+      match:
+        any:
+          - resources:
+              kinds:
+                - Ingress
+              namespaceSelector:
+                matchLabels:
+                  environment: production
+      validate:
+        message: >-
+          Ingress hostnames in production must match the pattern *.yourorg.io
+          and must not use dev or uat subdomains.
+        foreach:
+          - list: "request.object.spec.rules[]"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.host }}"
+                    operator: NotEquals
+                    value: "*.yourorg.io"
+                  - key: "{{ element.host }}"
+                    operator: Equals
+                    value: "*.dev.yourorg.io"
+                  - key: "{{ element.host }}"
+                    operator: Equals
+                    value: "*.uat.yourorg.io"

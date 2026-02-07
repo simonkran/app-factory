@@ -1,0 +1,79 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGroup
+metadata:
+  name: tenant
+spec:
+  schema:
+    apiVersion: v1alpha1
+    kind: Tenant
+    spec:
+      name:
+        type: string
+        description: "Team/tenant name used for namespace and resource naming"
+      gitRepoUrl:
+        type: string
+        description: "HTTPS URL of the team's Git repository"
+      gitBranch:
+        type: string
+        default: "main"
+        description: "Git branch to sync from"
+      gitPath:
+        type: string
+        default: "./"
+        description: "Path within the Git repository containing Kubernetes manifests"
+      syncInterval:
+        type: string
+        default: "5m"
+        description: "How frequently Flux syncs from Git"
+    status:
+      namespaceReady:
+        type: boolean
+      gitRepositoryReady:
+        type: boolean
+      kustomizationReady:
+        type: boolean
+
+  resources:
+    # 1. Namespace - isolated workspace for the team
+    - id: namespace
+      template:
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: ${schema.spec.name}
+          labels:
+            tenant: ${schema.spec.name}
+            app.kubernetes.io/managed-by: kro
+
+    # 2. GitRepository - connects to the team's Git repository
+    - id: gitrepository
+      template:
+        apiVersion: source.toolkit.fluxcd.io/v1
+        kind: GitRepository
+        metadata:
+          name: ${schema.spec.name}
+          namespace: ${schema.spec.name}
+        spec:
+          interval: ${schema.spec.syncInterval}
+          url: ${schema.spec.gitRepoUrl}
+          ref:
+            branch: ${schema.spec.gitBranch}
+
+    # 3. Kustomization - syncs manifests from Git into the namespace
+    - id: kustomization
+      template:
+        apiVersion: kustomize.toolkit.fluxcd.io/v1
+        kind: Kustomization
+        metadata:
+          name: ${schema.spec.name}
+          namespace: ${schema.spec.name}
+        spec:
+          interval: ${schema.spec.syncInterval}
+          sourceRef:
+            kind: GitRepository
+            name: ${schema.spec.name}
+          path: ${schema.spec.gitPath}
+          prune: true
+          wait: true
+          timeout: 5m
+          targetNamespace: ${schema.spec.name}

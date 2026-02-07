@@ -1,0 +1,297 @@
+apiVersion: kro.run/v1alpha1
+kind: ResourceGroup
+metadata:
+  name: application
+spec:
+  schema:
+    apiVersion: platform.yourorg.io/v1alpha1
+    kind: Application
+    spec:
+      image:
+        type: string
+        description: "Container image (must be from approved registry)"
+      replicas:
+        type: integer
+        default: 2
+        description: "Number of pod replicas"
+      port:
+        type: integer
+        default: 8080
+        description: "Container port the application listens on"
+      metricsPort:
+        type: integer
+        description: "Prometheus metrics port (enables ServiceMonitor when set)"
+      resources:
+        type: object
+        properties:
+          requests:
+            type: object
+            properties:
+              memory:
+                type: string
+              cpu:
+                type: string
+          limits:
+            type: object
+            properties:
+              memory:
+                type: string
+              cpu:
+                type: string
+      ingress:
+        type: object
+        properties:
+          enabled:
+            type: boolean
+            default: false
+          host:
+            type: string
+          tls:
+            type: boolean
+            default: true
+      autoscaling:
+        type: object
+        properties:
+          enabled:
+            type: boolean
+            default: false
+          minReplicas:
+            type: integer
+            default: 2
+          maxReplicas:
+            type: integer
+            default: 10
+          targetCPU:
+            type: integer
+            default: 80
+      secrets:
+        type: object
+        properties:
+          azure:
+            type: object
+            properties:
+              keyVaultName:
+                type: string
+              secrets:
+                type: array
+                items:
+                  type: string
+    status:
+      deploymentReady:
+        type: boolean
+      availableReplicas:
+        type: integer
+      ingressHost:
+        type: string
+
+  resources:
+    # 1. Deployment - core workload with rolling update strategy
+    - id: deployment
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          replicas: ${schema.spec.replicas}
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          strategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxUnavailable: 0
+              maxSurge: 1
+          template:
+            metadata:
+              labels:
+                app: ${schema.metadata.name}
+            spec:
+              securityContext:
+                runAsNonRoot: true
+              containers:
+                - name: app
+                  image: ${schema.spec.image}
+                  ports:
+                    - name: http
+                      containerPort: ${schema.spec.port}
+                      protocol: TCP
+                  resources:
+                    requests:
+                      memory: ${schema.spec.resources.requests.memory}
+                      cpu: ${schema.spec.resources.requests.cpu}
+                    limits:
+                      memory: ${schema.spec.resources.limits.memory}
+                      cpu: ${schema.spec.resources.limits.cpu}
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop:
+                        - ALL
+                  livenessProbe:
+                    httpGet:
+                      path: /healthz
+                      port: http
+                    initialDelaySeconds: 15
+                    periodSeconds: 10
+                  readinessProbe:
+                    httpGet:
+                      path: /readyz
+                      port: http
+                    initialDelaySeconds: 5
+                    periodSeconds: 5
+
+    # 2. Service - ClusterIP for internal routing
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          type: ClusterIP
+          selector:
+            app: ${schema.metadata.name}
+          ports:
+            - name: http
+              port: 80
+              targetPort: http
+              protocol: TCP
+
+    # 3. Ingress - if enabled, with TLS support
+    - id: ingress
+      includeWhen:
+        - ${schema.spec.ingress.enabled}
+      template:
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+          annotations:
+            cert-manager.io/cluster-issuer: letsencrypt-prod
+        spec:
+          ingressClassName: nginx
+          tls:
+            - hosts:
+                - ${schema.spec.ingress.host}
+              secretName: ${schema.metadata.name}-tls
+          rules:
+            - host: ${schema.spec.ingress.host}
+              http:
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: ${schema.metadata.name}
+                        port:
+                          name: http
+
+    # 4. HorizontalPodAutoscaler - if autoscaling enabled
+    - id: hpa
+      includeWhen:
+        - ${schema.spec.autoscaling.enabled}
+      template:
+        apiVersion: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          scaleTargetRef:
+            apiVersion: apps/v1
+            kind: Deployment
+            name: ${schema.metadata.name}
+          minReplicas: ${schema.spec.autoscaling.minReplicas}
+          maxReplicas: ${schema.spec.autoscaling.maxReplicas}
+          metrics:
+            - type: Resource
+              resource:
+                name: cpu
+                target:
+                  type: Utilization
+                  averageUtilization: ${schema.spec.autoscaling.targetCPU}
+
+    # 5. PodDisruptionBudget - ensure availability during disruptions
+    - id: pdb
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          minAvailable: 1
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+
+    # 6. NetworkPolicy (Cilium) - restrict traffic to known sources
+    - id: networkpolicy
+      template:
+        apiVersion: cilium.io/v2
+        kind: CiliumNetworkPolicy
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          endpointSelector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          ingress:
+            # Allow traffic from ingress controller
+            - fromEndpoints:
+                - matchLabels:
+                    k8s:io.kubernetes.pod.namespace: ingress-nginx
+            # Allow traffic from same namespace
+            - fromEndpoints:
+                - {}
+          egress:
+            # Allow DNS resolution
+            - toEndpoints:
+                - matchLabels:
+                    k8s:io.kubernetes.pod.namespace: kube-system
+                    k8s-app: kube-dns
+              toPorts:
+                - ports:
+                    - port: "53"
+                      protocol: UDP
+                    - port: "53"
+                      protocol: TCP
+            # Allow external HTTPS traffic
+            - toEntities:
+                - world
+              toPorts:
+                - ports:
+                    - port: "443"
+                      protocol: TCP
+
+    # 7. ServiceMonitor - if metricsPort specified
+    - id: servicemonitor
+      includeWhen:
+        - ${schema.spec.metricsPort}
+      template:
+        apiVersion: monitoring.coreos.com/v1
+        kind: ServiceMonitor
+        metadata:
+          name: ${schema.metadata.name}
+          labels:
+            app: ${schema.metadata.name}
+        spec:
+          selector:
+            matchLabels:
+              app: ${schema.metadata.name}
+          endpoints:
+            - port: metrics
+              interval: 30s
+              path: /metrics

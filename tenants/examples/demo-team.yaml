@@ -1,0 +1,14 @@
+---
+# Example: Onboard the "demo-team" into the platform
+# This creates a namespace, GitRepository, and Kustomization
+# that syncs Kubernetes manifests from the team's Git repository.
+apiVersion: v1alpha1
+kind: Tenant
+metadata:
+  name: demo-team
+spec:
+  name: demo-team
+  gitRepoUrl: https://github.com/my-org/demo-team-apps
+  gitBranch: main
+  gitPath: ./kubernetes/overlays/dev
+  syncInterval: 5m

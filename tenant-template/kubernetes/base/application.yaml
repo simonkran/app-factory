@@ -1,0 +1,25 @@
+# Application using the Kro abstraction
+# This generates: Deployment, Service, NetworkPolicy, PDB, and optionally
+# Ingress, HPA, ServiceMonitor based on configuration.
+apiVersion: platform.yourorg.io/v1alpha1
+kind: Application
+metadata:
+  name: my-service
+spec:
+  image: myregistry.azurecr.io/my-service:latest
+  replicas: 2
+  port: 8080
+
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "500m"
+
+  ingress:
+    enabled: false
+
+  autoscaling:
+    enabled: false

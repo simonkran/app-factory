@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      kind: Application
+      name: my-service
+    patch: |
+      - op: replace
+        path: /spec/image
+        value: myregistry.azurecr.io/my-service:dev-latest
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/ingress
+        value:
+          enabled: true
+          host: my-service.dev.yourorg.io
+          tls: true

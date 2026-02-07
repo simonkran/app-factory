@@ -1,0 +1,141 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: enforce-security-context
+  annotations:
+    policies.kyverno.io/title: Enforce Security Context
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Enforces security best practices on all pods: run as non-root,
+      disallow privileged containers, drop dangerous capabilities,
+      and require read-only root filesystems.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    # Require pods to run as non-root
+    - name: require-run-as-non-root
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Pods must set spec.securityContext.runAsNonRoot to true.
+          Running containers as root is a security risk.
+        pattern:
+          spec:
+            securityContext:
+              runAsNonRoot: true
+
+    # Disallow privileged containers
+    - name: disallow-privileged
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Privileged containers are not allowed. Container '{{request.object.spec.containers[].name}}'
+          must not set securityContext.privileged to true.
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  privileged: "!true"
+
+    # Require dropping ALL capabilities
+    - name: drop-all-capabilities
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Containers must drop ALL capabilities. Add
+          securityContext.capabilities.drop: ["ALL"] to each container.
+        foreach:
+          - list: "request.object.spec.containers[]"
+            deny:
+              conditions:
+                all:
+                  - key: ALL
+                    operator: AnyNotIn
+                    value: "{{ element.securityContext.capabilities.drop || `[]` }}"
+
+    # Disallow privilege escalation
+    - name: disallow-privilege-escalation
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Containers must set allowPrivilegeEscalation to false.
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  allowPrivilegeEscalation: false
+
+    # Require read-only root filesystem
+    - name: require-readonly-rootfs
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          Containers should use a read-only root filesystem.
+          Set securityContext.readOnlyRootFilesystem to true.
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  readOnlyRootFilesystem: true

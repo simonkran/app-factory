@@ -1,0 +1,87 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-labels
+  annotations:
+    policies.kyverno.io/title: Require Labels
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Requires standard labels on Deployments, StatefulSets, and DaemonSets
+      for cost tracking, ownership identification, and tooling integration.
+spec:
+  validationFailureAction: Audit
+  background: true
+  rules:
+    - name: require-team-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          The label 'team' is required on all Deployments, StatefulSets, and DaemonSets.
+          This is used for cost tracking and ownership identification.
+        pattern:
+          metadata:
+            labels:
+              team: "?*"
+
+    - name: require-app-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          The label 'app' is required on all Deployments, StatefulSets, and DaemonSets.
+        pattern:
+          metadata:
+            labels:
+              app: "?*"
+
+    - name: require-environment-label
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - kyverno
+                - kro
+                - flux-system
+      validate:
+        message: >-
+          The label 'environment' is required and must be one of: dev, uat, production.
+        pattern:
+          metadata:
+            labels:
+              environment: "dev | uat | production"
